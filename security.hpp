@@ -56,6 +56,7 @@ namespace Security {
         SecureNode* parent = nullptr;
         vector<SecureNode> children;
         FileType type;
+        uint64_t cachedSize = 0;
         SecurityInformation security;
         wstring basePath = L"/";  // containing directory, used when there is no parent (listing results)
         void AddChild(SecureNode child) {
@@ -112,6 +113,7 @@ namespace Security {
         wstring ToJson() const {
             wstring result = L"{";
             wstring escaped;
+            wstring size = fs::FormatSize(cachedSize);
             for (wchar_t ch : data) {
                 if (ch == L'"' || ch == L'\\') escaped += L'\\';
                 escaped += ch;
@@ -121,6 +123,9 @@ namespace Security {
             result += (type == FileType::Directory ? L"true" : L"false");
             result += L',';
             result += L"\"fullpath\":\"" + GetFullPath() + L"\"";
+            result += L",\"size\":\"";
+            result += size;
+            result += L'\"';
             result += L"}";
             return result;
         }
@@ -135,7 +140,7 @@ namespace Security {
         }
     };
     struct SecurityDetails {
-        SecureNode node = SecureNode{L"/", nullptr, {}, FileType::Directory, SecurityInformation::Default()};
+        SecureNode node = SecureNode{L"/", nullptr, {}, FileType::Directory, 0, SecurityInformation::Default()};
         wstring toWString() const {
             return node.toWString();
         }
@@ -204,7 +209,8 @@ namespace Security {
                 const SecureNode* childNode = node ? node->FindChildRecursive(name) : nullptr;
                 const SecurityInformation& childInfo = childNode ? childNode->security : *info;
                 if (!childInfo.HasPermission(key, SecurityPermission::Read)) continue;
-                result.push_back(SecureNode{ name, nullptr, {}, isDir ? FileType::Directory : FileType::File, childInfo, basePath });
+                uint64_t size = fs::GetSizeOfPath(it->path().wstring());
+                result.push_back(SecureNode{ name, nullptr, {}, isDir ? FileType::Directory : FileType::File, size, childInfo, basePath });
             }
         }
         return result;
@@ -272,7 +278,7 @@ namespace Security {
                 if (c == L'/') ++i;
                 SecurityInformation info = ReadSecurityInformation(content, i, topNode->security);
                 if (!buffer.empty()) {
-                    SecureNode child = SecureNode{buffer, topNode, {}, c == L'[' ? FileType::File : FileType::Directory, info};
+                    SecureNode child = SecureNode{buffer, topNode, {}, c == L'[' ? FileType::File : FileType::Directory, 0, info};
                     topNode->AddChild(std::move(child));
                     topNode = &topNode->children.back();
                     buffer.clear();

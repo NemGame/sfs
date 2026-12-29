@@ -8,17 +8,38 @@ const { spawn, exec } = require('child_process');
 const { createProxyMiddleware } = require('http-proxy-middleware');
 const { WebSocketServer, WebSocket } = require('ws');
 
+const Debug = {
+    sfs: {
+        doLogReconnect: true,
+        logReconnect(message) { if (this.doLogReconnect) log("SFS", message); },
+        doLogConnect: true,
+        logConnect(message) { if (this.doLogConnect) log("SFS", message); },
+        doLogDisconnect: true,
+        logDisconnect(message) { if (this.doLogDisconnect) log("SFS", message); }
+    },
+    int: {
+        UINT64_MAX: 18446744073709551615n,
+        UINT64_MAX_STR: "18446744073709551615",
+        UINT64_MAX_STR_LEN: 20,
+    }
+};
+
 app.use(cors());
 
 app.use(express.json());
 const subfilesys = path.join(__dirname, "subfilesys", "subfilesys");
 
 const SFS = require("./sfs");
-const sfs = new SFS.SFS("127.0.0.1", 6969, { log, error });
+const sfs = new SFS.SFS("127.0.0.1", 6969, 
+    {
+        logReconnect: Debug.sfs.logReconnect,
+        logConnect: Debug.sfs.logConnect,
+        logDisconnect: Debug.sfs.logDisconnect,
+        error });
 sfs.connect();
 
 app.get("/api/space", (req, res) => {
-    log(req.headers["x-forwarded-for"], "\n============Space=Request============");
+    log(req.headers["x-forwarded-for"], "\n[===========Space=Request===========]");
     sfs.send("SPACE").then(space => {
         res.status(200).send({space});
     }).catch(err => {
@@ -287,7 +308,7 @@ app.get("/api/safeupload", (req, res) => {
 let uploadID = Number.MIN_SAFE_INTEGER;
 let uploadIDs = new Set();
 app.post("/api/upload", (req, res) => {
-    return res.status(501).send("Upload not implemented");
+    //return res.status(501).send("Upload not implemented");
     const ID = ++uploadID;
     if (uploadID > Number.MAX_SAFE_INTEGER) uploadID = Number.MIN_SAFE_INTEGER;
 
@@ -302,6 +323,45 @@ app.post("/api/upload", (req, res) => {
 
         uploadIDs.add(ID);
         log(req.headers["x-forwarded-for"], `ID: ${ID}\nSize: ${totalSize} bytes\nPath: ${path}\nFilename: ${filename}`);
+        
+        let size = `${totalSize}`;
+        let length = size.length.toString().padStart(2, '0');
+        if (length.length > 2) {
+            error(`File size too large for upload ID: ${ID} ; Settings size to UINT64_MAX`);
+            size = Debug.int.UINT64_MAX_STR; // UINT64_MAX
+            length = Debug.int.UINT64_MAX_STR_LEN.toString().padStart(2, '0');
+        }
+        sfs.send(`U${length}${size}${fpath}`).then(response => {
+            if (response === "") {
+                // No space available
+                log(req.headers["x-forwarded-for"], `No space available for upload ID: ${ID}`);
+                uploadIDs.delete(ID);
+                return res.status(507).send("No space available for upload.");
+            }
+            log(req.headers["x-forwarded-for"], `Upload request accepted for ID: ${ID}\nUploading ${formatBytes(totalSize)} to: ${response}`);
+
+            // Upload the file to the response (the path returned by sfs)
+            const fileStream = fs.createWriteStream(response);
+            req.pipe(fileStream);
+            fileStream.on('finish', () => {
+                log(req.headers["x-forwarded-for"], `File upload completed for ID: ${ID}`);
+                uploadIDs.delete(ID);
+                res.status(200).json({status:"done"});
+            });
+            fileStream.on('error', (err) => {
+                error(`Error occurred while uploading file for ID: ${ID} - ${err.message}`);
+                uploadIDs.delete(ID);
+                res.status(500).json({error:"Error occurred while uploading file."});
+            });
+            fileStream.on('close', () => {
+                log(req.headers["x-forwarded-for"], `File stream closed for ID: ${ID}`);
+            });
+        }).catch(err => {
+            error(`Error during upload request for ID: ${ID} - ${err.message}`);
+        });
+        return;
+
+        // OLD CODE
 
         // Spawn the C++ process
         const subProcess = spawn(subfilesys, ['-upload', fpath, '-filename', filename, '-uploadsize', totalSize]);

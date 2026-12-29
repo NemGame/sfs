@@ -22,6 +22,8 @@ namespace fs {
     static const wstring SEPARATOR = L"/";
     #endif
 
+    static const size_t MAX_SIZE_CALCULATION_DEPTH = 6;
+
     #if DEBUG
     wstring FormatSize(size_t size);
     #endif
@@ -107,7 +109,7 @@ namespace fs {
             ++unit_index;
         }
         wchar_t buffer[64];
-        swprintf(buffer, 64, L"%.2f %s", size_d, units[unit_index].c_str());
+        swprintf(buffer, 64, L"%.2f %ls", size_d, units[unit_index].c_str());
         return wstring(buffer);
     }
     wstring GetDrivesFormatted() {
@@ -180,5 +182,41 @@ namespace fs {
         }
         #endif
         return L"";
+    }
+    wstring TryGetUploadFullPath(const wstring& subpath, size_t upload_size) {
+        Drive* best_drive = nullptr;
+        for (const auto& drive : drives) {
+            if (drive.available_space >= upload_size) {
+                if (!best_drive || drive.available_space < best_drive->available_space) {
+                    best_drive = const_cast<Drive*>(&drive);
+                }
+            }
+        }
+        if (best_drive) {
+            return best_drive->path + subpath;
+        }
+        return L"";
+    }
+    uint64_t GetSizeOfPath(const wstring& path, const size_t depth = 0) {
+        if (depth > MAX_SIZE_CALCULATION_DEPTH) return 0;
+        error_code ec;
+        if (fs::is_regular_file(path, ec)) {
+            const uintmax_t size = fs::file_size(path, ec);
+            return ec ? 0 : size;
+        }
+        if (ec || !fs::is_directory(path, ec)) return 0;
+
+        uint64_t total_size = 0;
+        fs::directory_iterator it(path, fs::directory_options::skip_permission_denied, ec), end;
+        for (; !ec && it != end; it.increment(ec)) {
+            error_code entry_ec;
+            if (it->is_regular_file(entry_ec)) {
+                const uintmax_t size = it->file_size(entry_ec);
+                if (!entry_ec) total_size += size;
+            } else if (!entry_ec && it->is_directory(entry_ec)) {
+                total_size += GetSizeOfPath(it->path().wstring(), depth + 1);
+            }
+        }
+        return total_size;
     }
 }

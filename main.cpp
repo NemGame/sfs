@@ -4,7 +4,12 @@
 
 #include <cinttypes>
 
-#define DEBUG 1
+#define DEBUG 0
+#if DEBUG
+const std::wostream& _wcout = std::wcout;
+#else
+const std::wostream& _wcout = std::wostream(nullptr);
+#endif
 
 #include "socket.hpp"
 #include "_main.hpp"
@@ -59,6 +64,45 @@ void process_command(const std::string& command, SOCKET client_socket) {
             subpath += command[i];
         }
         std::wstring full_path = fs::FullPathOf(subpath);
+        if (full_path.empty()) {
+            const char* empty_reply = "\n";
+            send(client_socket, empty_reply, strlen(empty_reply), 0);
+            return;
+        }
+        const std::string utf8_reply = wide_to_utf8(full_path, true) + "\n";
+        send(client_socket, utf8_reply.c_str(), utf8_reply.size(), 0);
+    } else if (command[0] == 'U') {  // tryUpload        ;U<n[2](len)><n[len](size)><string(subpath)>;
+        std::wstring subpath;
+        uint64_t size = 0;
+
+        size_t i = 1;
+        uint32_t len = 0;
+        for (int j = 0; j < 2 && i < command.size(); ++j, ++i) {
+            len *= 10;
+            len += command[i] - '0';
+        }
+
+        uint64_t last_size = 0;
+        for (int j = 0; j < len && i < command.size(); ++j, ++i) {
+            size *= 10;
+            size += command[i] - '0';
+            if (size < last_size) {  // overflow check
+                size = UINT64_MAX;
+                break;
+            }
+            last_size = size;
+        }
+
+        // Read the rest as subpath
+        for (; i < command.size(); ++i) {
+            if (command[i] == '\r' || command[i] == '\n') continue;
+            subpath += command[i];
+        }
+
+        std::wcout << L"TryUpload: " << subpath << L", size: " << size << std::endl;
+
+        std::wstring full_path = fs::TryGetUploadFullPath(subpath, size);
+        std::wcout << L"Upload path: " << full_path << std::endl;
         if (full_path.empty()) {
             const char* empty_reply = "\n";
             send(client_socket, empty_reply, strlen(empty_reply), 0);
