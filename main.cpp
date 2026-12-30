@@ -4,11 +4,13 @@
 
 #include <cinttypes>
 
+#include <ostream>
+#include <iostream>
 #define DEBUG 0
 #if DEBUG
-const std::wostream& _wcout = std::wcout;
+std::wostream& _wcout = std::wcout;
 #else
-const std::wostream& _wcout = std::wostream(nullptr);
+std::wostream& _wcout = *new std::wostream(nullptr);
 #endif
 
 #include "socket.hpp"
@@ -23,7 +25,7 @@ void process_command(const std::string& command, SOCKET client_socket) {
     } else if (command == "SPACE") {
         const std::string drives_info = wide_to_utf8(fs::GetDrivesFormatted(), true) + "\n";
         send(client_socket, drives_info.c_str(), drives_info.size(), 0);
-        std::wcout << L"space req" << std::endl;
+        _wcout << L"space req" << std::endl;
     } else if (command == "RELOAD") {
         try {
             fs::ReloadDrives();
@@ -99,10 +101,10 @@ void process_command(const std::string& command, SOCKET client_socket) {
             subpath += command[i];
         }
 
-        std::wcout << L"TryUpload: " << subpath << L", size: " << size << std::endl;
+        _wcout << L"TryUpload: " << subpath << L", size: " << size << std::endl;
 
         std::wstring full_path = fs::TryGetUploadFullPath(subpath, size);
-        std::wcout << L"Upload path: " << full_path << std::endl;
+        _wcout << L"Upload path: " << full_path << std::endl;
         if (full_path.empty()) {
             const char* empty_reply = "\n";
             send(client_socket, empty_reply, strlen(empty_reply), 0);

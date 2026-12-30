@@ -72,9 +72,9 @@ namespace fs {
             if (!fn.empty()) roots.push_back(fn);
         }
         #if DEBUG
-        wcout << L"Discovered roots:" << endl;
+       _wcout << L"Discovered roots:" << endl;
         for (const auto& root : roots) {
-            wcout << L"  " << root << endl;
+           _wcout << L"  " << root << endl;
         }
         #endif
     }
@@ -85,9 +85,9 @@ namespace fs {
             drives.emplace_back(root);
         }
         #if DEBUG
-        wcout << L"Reloaded drives:" << endl;
+       _wcout << L"Reloaded drives:" << endl;
         for (const auto& drive : drives) {
-            wcout << L"  " << drive.path << L" (" << FormatSize(drive.GetUsedSpace()) << L" / " << FormatSize(drive.max_space) << L")" << endl;
+           _wcout << L"  " << drive.path << L" (" << FormatSize(drive.GetUsedSpace()) << L" / " << FormatSize(drive.max_space) << L")" << endl;
         }
         #endif
     }

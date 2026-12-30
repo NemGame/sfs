@@ -25,14 +25,14 @@ void KillPreviousInstances(const std::wstring& processName) {
         do {
             // Név egyezés ellenőrzése és annak kiszűrése, hogy ne a saját PID-ünk legyen
             if (_wcsicmp(entry.szExeFile, processName.c_str()) == 0 && entry.th32ProcessID != currentPid) {
-                std::wcout << L"Korabbi peldany megtalalva (PID: " << entry.th32ProcessID << L"). Bezaras..." << std::endl;
+                _wcout << L"Korabbi peldany megtalalva (PID: " << entry.th32ProcessID << L"). Bezaras..." << std::endl;
 
                 // A folyamat megnyitása leállítási (TERMINATE) jogosultsággal
                 HANDLE processHandle = OpenProcess(PROCESS_TERMINATE, FALSE, entry.th32ProcessID);
                 if (processHandle != NULL) {
                     // A folyamat kényszerített bezárása (0-s kilépési kóddal)
                     if (TerminateProcess(processHandle, 0)) {
-                        std::wcout << L"Sikeresen bezarva." << std::endl;
+                        _wcout << L"Sikeresen bezarva." << std::endl;
                     } else {
                         std::wcerr << L"Hiba a bezaras soran. Hibakod: " << GetLastError() << std::endl;
                     }

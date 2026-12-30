@@ -38,6 +38,8 @@ const sfs = new SFS.SFS("127.0.0.1", 6969,
         error });
 sfs.connect();
 
+const ID = require("./id").ID;
+
 app.get("/api/space", (req, res) => {
     log(req.headers["x-forwarded-for"], "\n[===========Space=Request===========]");
     sfs.send("SPACE").then(space => {
@@ -72,11 +74,34 @@ app.get("/api/files", (req, res) => {
 
 app.get("/api/download", (req, res) => {
     const cpath = normalizePath(decodeURIComponent(req.query.path || ""));
-    if (!cpath) return res.status(400).send("Missing path.");
+    log(req.headers["x-forwarded-for"], "\n===========Download=Request===========");
+    if (!cpath) {
+        log(req.headers["x-forwarded-for"], "Missing path in download request.");
+        return res.status(400).send("Missing path.");
+    }
+    const currentDownloadID = ID.next("download");
+    log(req.headers["x-forwarded-for"], "ID: " + currentDownloadID);
+    log(req.headers["x-forwarded-for"], "Requested: " + cpath);
     sfs.send(`FP${cpath}`).then(fullPath => {
-        if (!fullPath) return res.status(404).send("File not found");
+        if (!fullPath) {
+            log(req.headers["x-forwarded-for"], "File not found for " + currentDownloadID + " (" + cpath + ")");
+            return res.status(404).send("File not found");
+        }
         //res.redirect(`/api/download?path=${encodeURIComponent(fullPath)}`);
         res.download(fullPath);
+        // On download complete, say it's done
+        let finished = false;
+        res.on('finish', () => {
+            finished = true;
+            log(req.headers["x-forwarded-for"], "Download completed for " + currentDownloadID + " (" + cpath + ")");
+            ID.remove("download", currentDownloadID);
+        });
+        res.on("close", () => {
+            if (!finished) {
+                log(req.headers["x-forwarded-for"], "Download aborted for " + currentDownloadID + " (" + cpath + ")");
+                ID.remove("download", currentDownloadID);
+            }
+        });
     }).catch(err => {
         error(`Error getting full path: ${err.message}`);
         res.status(500).send(`Error: ${err.message}`);
@@ -305,13 +330,9 @@ app.get("/api/safeupload", (req, res) => {
     });
 });
 
-let uploadID = Number.MIN_SAFE_INTEGER;
-let uploadIDs = new Set();
 app.post("/api/upload", (req, res) => {
     //return res.status(501).send("Upload not implemented");
-    const ID = ++uploadID;
-    if (uploadID > Number.MAX_SAFE_INTEGER) uploadID = Number.MIN_SAFE_INTEGER;
-
+    const currentID = ID.next("upload");
     try {
         log(req.headers["x-forwarded-for"], "\n============Upload=Request===========");
         
@@ -321,92 +342,47 @@ app.post("/api/upload", (req, res) => {
         const path = req.query.path || "";
         const fpath = normalizePath(path);
 
-        uploadIDs.add(ID);
-        log(req.headers["x-forwarded-for"], `ID: ${ID}\nSize: ${totalSize} bytes\nPath: ${path}\nFilename: ${filename}`);
+        log(req.headers["x-forwarded-for"], `ID: ${currentID}\nSize: ${totalSize} bytes\nPath: ${path}\nFilename: ${filename}`);
         
         let size = `${totalSize}`;
         let length = size.length.toString().padStart(2, '0');
         if (length.length > 2) {
-            error(`File size too large for upload ID: ${ID} ; Settings size to UINT64_MAX`);
+            error(`File size too large for upload ID: ${currentID} ; Settings size to UINT64_MAX`);
             size = Debug.int.UINT64_MAX_STR; // UINT64_MAX
             length = Debug.int.UINT64_MAX_STR_LEN.toString().padStart(2, '0');
         }
         sfs.send(`U${length}${size}${fpath}`).then(response => {
             if (response === "") {
                 // No space available
-                log(req.headers["x-forwarded-for"], `No space available for upload ID: ${ID}`);
-                uploadIDs.delete(ID);
+                log(req.headers["x-forwarded-for"], `No space available for upload ID: ${currentID}`);
+                ID.remove("upload", currentID);
                 return res.status(507).send("No space available for upload.");
             }
-            log(req.headers["x-forwarded-for"], `Upload request accepted for ID: ${ID}\nUploading ${formatBytes(totalSize)} to: ${response}`);
+            log(req.headers["x-forwarded-for"], `Upload request accepted for ID: ${currentID}\nUploading ${formatBytes(totalSize)} to: ${response}`);
 
             // Upload the file to the response (the path returned by sfs)
             const fileStream = fs.createWriteStream(response);
             req.pipe(fileStream);
             fileStream.on('finish', () => {
-                log(req.headers["x-forwarded-for"], `File upload completed for ID: ${ID}`);
-                uploadIDs.delete(ID);
+                log(req.headers["x-forwarded-for"], `File upload completed for ID: ${currentID}`);
+                ID.remove("upload", currentID);
                 res.status(200).json({status:"done"});
             });
             fileStream.on('error', (err) => {
-                error(`Error occurred while uploading file for ID: ${ID} - ${err.message}`);
-                uploadIDs.delete(ID);
+                error(`Error occurred while uploading file for ID: ${currentID} - ${err.message}`);
+                ID.remove("upload", currentID);
                 res.status(500).json({error:"Error occurred while uploading file."});
             });
             fileStream.on('close', () => {
-                log(req.headers["x-forwarded-for"], `File stream closed for ID: ${ID}`);
+                log(req.headers["x-forwarded-for"], `File stream closed for ID: ${currentID}`);
             });
         }).catch(err => {
-            error(`Error during upload request for ID: ${ID} - ${err.message}`);
+            error(`Error during upload request for ID: ${currentID} - ${err.message}`);
+            ID.remove("upload", currentID);
         });
-        return;
-
-        // OLD CODE
-
-        // Spawn the C++ process
-        const subProcess = spawn(subfilesys, ['-upload', fpath, '-filename', filename, '-uploadsize', totalSize]);
-
-        // PIPE DIRECTLY: req -> subProcess.stdin
-        req.pipe(subProcess.stdin);
-
-        let gotError = false;
-
-        subProcess.stdout.on('data', (data) => log(req.headers["x-forwarded-for"], `C++ STDOUT: ${data}`));
-        subProcess.stderr.on('data', (data) => error(`C++ STDERR: ${data}`));
-        
-        subProcess.stdin.on('error', (err) => {
-            error(`Pipe to C++ failed (ID: ${ID}). C++ likely exited early.\n${err}`);
-            gotError = true;
-        });
-
-        subProcess.on('error', (err) => {
-            error(`SUBPROCESS ERROR (ID: ${ID}):`, err);
-            if (!res.headersSent) {
-                res.status(500).json({ error: "External tool failed to start." });
-            }
-            gotError = true;
-        });
-
-        subProcess.on('close', (code) => {
-            log(req.headers["x-forwarded-for"], `Subprocess ${ID} exited with code ${code}`);
-            if (!gotError) {
-                uploadIDs.delete(ID);
-                log(req.headers["x-forwarded-for"], `Upload completed without any errors: ${ID}`);
-            }
-            if (!res.headersSent) {
-                res.json({ status: 'done', code });
-            }
-        });
-
-        // If the client cancels the upload, kill the C++ process
-        req.on('aborted', () => {
-            log(req.headers["x-forwarded-for"], `Client aborted upload ${ID}`);
-            gotError = true;
-            subProcess.kill();
-        });
-
     } catch (err) {
-        error(`ERROR: upload\nID: ${ID}\n${err.message}`);
+        error(`ERROR: upload\nID: ${currentID}\n${err.message}`);
+        ID.remove("upload", currentID);
         if (!res.headersSent) res.status(500).send("Internal Server Error");
     }
 });
@@ -589,8 +565,8 @@ function decrypt(encrypted="") {
 
 
 
-fs.mkdirSync(path.join(__dirname, "logs"), { recursive: true });
-const logfile = path.join(__dirname, "logs", `server${Date.now()}.log`);
+fs.mkdirSync(path.join(__dirname, "logs", "server"), { recursive: true });
+const logfile = path.join(__dirname, "logs", "server", `server${Date.now()}.log`);
 
 //#region latest.log
 const symlinkPath = path.join(__dirname, "logs", "latest.log");
