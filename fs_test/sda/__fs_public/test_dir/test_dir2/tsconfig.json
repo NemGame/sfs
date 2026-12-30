@@ -1,0 +1,10 @@
+{
+    "compilerOptions": {
+        "target": "ES6",
+        "skipLibCheck": true,
+        "lib": ["ES2024", "DOM", "DOM.Iterable"],
+        "outDir": "./js",
+        "rootDir": "./ts",
+    },
+    "include": ["./ts/**/*.ts"]
+}
