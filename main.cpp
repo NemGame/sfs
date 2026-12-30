@@ -13,10 +13,10 @@ std::wostream& _wcout = std::wcout;
 std::wostream& _wcout = *new std::wostream(nullptr);
 #endif
 
-#include "socket.hpp"
-#include "_main.hpp"
-#include "filesystem.hpp"
-#include "security.hpp"
+#include "libs/socket.hpp"
+#include "libs/_main.hpp"
+#include "libs/filesystem.hpp"
+#include "libs/security.hpp"
 
 void process_command(const std::string& command, SOCKET client_socket) {
     if (command == "PING") {

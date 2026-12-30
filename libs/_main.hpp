@@ -6,7 +6,6 @@ void __pre_main() {
 #if defined(_WIN32)
 #include <windows.h>
 #include <tlhelp32.h>
-#include <filesystem>
 void KillPreviousInstances(const std::wstring& processName) {
     // A saját programunk Process ID-jának lekérése, hogy ezt NE zárjuk be
     DWORD currentPid = GetCurrentProcessId();
